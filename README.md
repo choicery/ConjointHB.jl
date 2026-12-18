@@ -205,8 +205,6 @@ If you use ConjointHB in published work, please cite it (see [`CITATION.cff`](CI
 
 ## References
 
-- Allenby, G. M., & Ginter, J. L. (1995). Using extremes to design products and segment
-  markets. *Journal of Marketing Research*, 32(4), 392-403. https://doi.org/10.1177/002224379503200402
 - Rossi, P. E., Allenby, G. M., & McCulloch, R. (2005). *Bayesian statistics and marketing*. Wiley.
   https://doi.org/10.1002/0470863692
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization,
