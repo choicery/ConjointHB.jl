@@ -1,0 +1,7 @@
+Manifest.toml
+
+# Individual respondent exports
+/results/
+partworths_raw.csv
+partworths_zc.csv
+importances.csv
