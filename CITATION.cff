@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "ConjointHB.jl: Hierarchical Bayes estimation for choice-based conjoint data"
+type: software
+authors:
+  - family-names: Bengart
+    given-names: Paul
+    orcid: "https://orcid.org/0000-0002-9169-7442"
+version: 0.1.0
+repository-code: "https://github.com/choicery/ConjointHB.jl"
+license: MIT
+keywords:
+  - conjoint analysis
+  - choice-based conjoint
+  - hierarchical Bayes
+  - multinomial logit
+  - Julia
