@@ -6,7 +6,7 @@ authors:
   - family-names: Bengart
     given-names: Paul
     orcid: "https://orcid.org/0000-0002-9169-7442"
-version: 0.1.0
+version: 0.2.0
 repository-code: "https://github.com/choicery/ConjointHB.jl"
 license: MIT
 keywords:

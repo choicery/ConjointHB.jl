@@ -2,7 +2,8 @@
     ConjointHB
 
 Hierarchical Bayes (HB) estimation of multinomial logit models for
-choice-based conjoint (CBC) data with an optional "None" alternative.
+choice-based conjoint (CBC) data with categorical and linear attributes and an
+optional "None" alternative.
 
 Main entry points: [`CBCData`](@ref), [`hb`](@ref), [`partworths`](@ref),
 [`importances`](@ref), [`summarize`](@ref), [`diagnostics`](@ref), [`shares`](@ref).

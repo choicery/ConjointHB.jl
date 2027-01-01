@@ -1,9 +1,15 @@
-# Effects-coded parameters -> one utility per level (reference level = minus the sum
-# of the others), followed by the None utility when the data have a None option.
+# Coefficients -> one utility per level, followed by the None utility when the data have a
+# None option. Categorical: the reference level is minus the sum of the others.
+# Linear: coefficient times the coded level value.
 function _expand(data::CBCData, b::AbstractVector{Float64})
     out = Float64[]
     col = 1
-    for lv in data.levels
+    for (lv, values) in zip(data.levels, data.values)
+        if !isempty(values)
+            append!(out, b[col] .* _linear_code.(Ref(values), values))
+            col += 1
+            continue
+        end
         k = length(lv)
         coded = b[col:(col + k - 2)]
         append!(out, coded)
@@ -104,7 +110,8 @@ end
 
 Shares of preference (logit rule) for a market scenario, averaged over respondents.
 `products` is a vector of products, each a `Dict` or named tuple mapping every
-attribute to one of its levels. With `none = true` (and a None option in the data)
+attribute to one of its levels. A linear attribute also takes a number between its
+lowest and highest level, for example `"Price" => 99`. With `none = true` (and a None option in the data)
 the None alternative competes as well. Returns shares in percent.
 
 ```julia
@@ -118,19 +125,33 @@ function shares(fit::HBFit, products; none::Bool = true)
     d = fit.data
     isempty(products) && throw(ArgumentError("give at least one product"))
     raw = _raw_matrix(fit)
-    rows = Vector{Vector{Int}}()
+    rows = Vector{Vector{Int}}()                   # per product: columns of raw (categorical)
+    slopes = Vector{Vector{Pair{Int, Float64}}}()  # per product: column of beta => coded value (linear)
     for (i, prod) in enumerate(products)
-        spec = Dict(string(k) => string(v) for (k, v) in pairs(prod))
+        spec = Dict{String, Any}(string(k) => v for (k, v) in pairs(prod))
         idx = Int[]
-        col = 0
-        for (a, lv) in zip(d.attributes, d.levels)
+        slope = Pair{Int, Float64}[]
+        col, coef = 0, 1
+        for (a, lv, values) in zip(d.attributes, d.levels, d.values)
             haskey(spec, a) || throw(ArgumentError("product $i: attribute \"$a\" missing"))
-            pos = findfirst(==(spec[a]), lv)
-            pos === nothing && throw(ArgumentError("product $i: unknown level \"$(spec[a])\" for \"$a\""))
-            push!(idx, col + pos)
+            v = spec[a]
+            pos = findfirst(==(string(v)), lv)
+            if isempty(values)
+                pos === nothing && throw(ArgumentError("product $i: unknown level \"$v\" for \"$a\""))
+                push!(idx, col + pos)
+            else
+                pos === nothing && !(v isa Real) && throw(ArgumentError(
+                    "product $i: unknown level \"$v\" for \"$a\". Use a level name or a number"))
+                x = pos === nothing ? v : values[pos]
+                lo, hi = extrema(values)
+                lo <= x <= hi || throw(ArgumentError("product $i: $a = $x is outside the tested range from $lo to $hi"))
+                push!(slope, coef => _linear_code(values, x))
+            end
             col += length(lv)
+            coef += _n_coefficients(lv, values)
         end
         push!(rows, idx)
+        push!(slopes, slope)
     end
     with_none = none && d.has_none
     n_alt = length(rows) + with_none
@@ -138,7 +159,10 @@ function shares(fit::HBFit, products; none::Bool = true)
     v = zeros(n_alt)
     for h in 1:size(raw, 1)
         for (j, idx) in enumerate(rows)
-            v[j] = sum(raw[h, idx])
+            v[j] = sum(raw[h, idx]; init = 0.0)
+            for (c, x) in slopes[j]
+                v[j] += fit.beta[h, c] * x
+            end
         end
         with_none && (v[end] = raw[h, end])
         e = exp.(v .- maximum(v))

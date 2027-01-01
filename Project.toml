@@ -1,6 +1,6 @@
 name = "ConjointHB"
 uuid = "a75f1e01-4978-4ccb-9803-72314c9b9caa"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Paul Bengart"]
 
 [deps]

@@ -7,7 +7,7 @@ Result of [`hb`](@ref). Use [`partworths`](@ref), [`importances`](@ref),
 struct HBFit
     data::CBCData
     settings::NamedTuple
-    beta::Matrix{Float64}                 # respondents x parameters, posterior means (effects coded)
+    beta::Matrix{Float64}                 # respondents x parameters, posterior means of the coded coefficients
     rlh::Vector{Float64}                  # root likelihood per respondent
     mu_draws::Vector{Matrix{Float64}}     # per chain: stored draws x parameters
     sigma_draws::Vector{Matrix{Float64}}  # per chain: stored draws x lower triangle of Sigma
@@ -37,7 +37,8 @@ step size is tuned during burn-in toward `target_accept`.
 Upper level: `beta_h ~ N(mu, Sigma)`. `mu` has the prior `N(0, mean_prior_variance * Sigma)`,
 `Sigma` an inverse Wishart prior with `n_params + df_offset` degrees of freedom whose
 scale is `(df_offset - 1)` times the effects-coded prior covariance with diagonal
-`prior_variance * (K - 1) / K` for a K-level attribute and `prior_variance` for None.
+`prior_variance * (K - 1) / K` for a K-level categorical attribute and `prior_variance`
+for a linear coefficient and for None.
 
 Point estimates are the posterior means over all post-burn-in iterations of all chains.
 `thin` only controls how many upper-level draws are kept for convergence diagnostics.
@@ -72,12 +73,17 @@ end
 
 # Prior covariance for effects-coded parameters: for an attribute with K levels the
 # K-1 coded parameters get (K-1)/K * v on the diagonal and -1/K * v off it, so every
-# level (including the reference level) has the same prior variance.
+# level (including the reference level) has the same prior variance. A linear
+# coefficient and None get variance v and no covariance with other coefficients.
 function effects_prior(data::CBCData, v::Float64)
     p = n_params(data)
     P = Matrix{Float64}(I, p, p) .* v
     col = 1
-    for lv in data.levels
+    for (lv, values) in zip(data.levels, data.values)
+        if !isempty(values)
+            col += 1
+            continue
+        end
         k = length(lv)
         r = col:(col + k - 2)
         P[r, r] .= -v / k

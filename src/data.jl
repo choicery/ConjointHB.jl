@@ -1,11 +1,11 @@
 """
     CBCData(df; attributes, id = :resp_id, task = :task, choice = :choice,
-            none = nothing, levels = Dict())
+            none = nothing, levels = Dict(), linear = String[])
 
 Choice data in long format: one row per alternative shown in a choice task.
 
-- `attributes`: the attribute columns. Every attribute is treated as categorical
-  and effects coded; the last level is the reference level.
+- `attributes`: the attribute columns. An attribute is categorical and effects
+  coded unless it is listed in `linear`; the last level is the reference level.
 - `id`, `task`, `choice`: respondent, task and choice columns. In every task
   use binary indicators. Exactly one row must have `choice == 1`.
 - `none`: optional column marking the "None" alternative (`1`/`true`). Attribute
@@ -14,12 +14,20 @@ Choice data in long format: one row per alternative shown in a choice task.
   of an attribute. Without it, numeric levels are sorted and text levels keep the
   order in which they first appear in the data. The order determines the reference
   level and can affect finite Monte Carlo estimates.
+- `linear`: optional attributes with a linear effect. Each one gets a single
+  coefficient instead of one per level. `linear = ["Price"]` uses the numbers of a
+  numeric column. In a text column it reads the number from level names such as
+  `"EUR 59"` or `"3.5 liters"`. Names without one clear number, such as
+  `"1,500 W"`, raise an error. Set the values by level name in that case:
+  `linear = Dict("Power" => Dict("1,500 W" => 1500, "1,800 W" => 1800))`.
+  In this form, `"Price" => nothing` reads the numbers from the level names.
 
 Rows are grouped by respondent and task; within a task the row order is kept.
 """
 struct CBCData
     attributes::Vector{String}
     levels::Vector{Vector{String}}
+    values::Vector{Vector{Float64}}  # level values of a linear attribute, empty if categorical
     has_none::Bool
     ids::Vector{Any}
     X::Array{Float64, 3}         # parameters x alternatives x tasks
@@ -31,11 +39,20 @@ end
 
 n_respondents(d::CBCData) = length(d.ids)
 n_tasks(d::CBCData) = length(d.choice)
-n_params(d::CBCData) = sum(length(l) - 1 for l in d.levels) + d.has_none
+n_params(d::CBCData) = sum(_n_coefficients.(d.levels, d.values)) + d.has_none
+
+# One coefficient for a linear attribute, K - 1 for a categorical one.
+_n_coefficients(levels, values) = isempty(values) ? length(levels) - 1 : 1
+
+# Design value of x for a linear attribute: centered at the unweighted mean of the level
+# values and divided by half their range.
+_linear_code(values, x) = (x - mean(values)) / ((maximum(values) - minimum(values)) / 2)
 
 function Base.show(io::IO, d::CBCData)
+    linear = d.attributes[.!isempty.(d.values)]
     print(io, "CBCData: $(n_respondents(d)) respondents, $(n_tasks(d)) tasks, ",
-          "$(length(d.attributes)) attributes, none option: $(d.has_none ? "yes" : "no")")
+          "$(length(d.attributes)) attributes, ", isempty(linear) ? "" : "linear: $(join(linear, ", ")), ",
+          "none option: $(d.has_none ? "yes" : "no")")
 end
 
 function _binary_column(df, name)
@@ -62,8 +79,58 @@ function _level_order(values, given)
     return unique(string.(present))
 end
 
+# The number in a level name such as "EUR 59" or "3.5 liters", and the text around it.
+# Returns nothing unless the name has exactly one clear number: commas and more than two
+# decimal places are refused because "1,500" and "1.500" can mean 1500 or 1.5.
+function _number_in_text(text)
+    m = match(r"^([^0-9]*)([0-9]+(?:\.[0-9]{1,2})?)([^0-9]*)$", text)
+    m === nothing && return nothing
+    before, number, after = String.(m.captures)
+    (occursin(r"[.,]$", before) || occursin(r"[¼-¾⅐-⅞]", text)) && return nothing
+    negative = occursin(r"(^|\s)[-−]$", before)
+    negative && (before = chop(before))
+    occursin(r"[-−\x{2013}\x{2014}]", replace(before, r"(?<=\p{L})-(?=\p{L})" => "")) && return nothing
+    # Spaces, case and a plural s do not make a different unit.
+    unit = replace(lowercase(before * " " * after), r"s\b" => "", r"\s" => "")
+    return (value = (negative ? -1 : 1) * parse(Float64, number), unit = unit)
+end
+
+# Numeric values of a linear attribute in level order. `numbers` holds the levels that are
+# numbers in the data, `given` the user's Dict(level => value) or nothing.
+function _linear_values(attr, levels, numbers, given)
+    values, units = Float64[], String[]
+    if given === nothing
+        for l in levels
+            if haskey(numbers, l)
+                push!(values, numbers[l])
+                continue
+            end
+            found = _number_in_text(l)
+            found === nothing && throw(ArgumentError("linear attribute \"$attr\": level \"$l\" has no clear number. " *
+                "Set the values by level name, for example linear = Dict(\"$attr\" => Dict(\"$l\" => value, ...))"))
+            push!(values, found.value); push!(units, found.unit)
+        end
+        allequal(units) || throw(ArgumentError("linear attribute \"$attr\": the level names differ in more than the number " *
+            "($(join(levels, ", "))). Set the values by level name with linear = Dict(\"$attr\" => Dict(level => value, ...))"))
+    else
+        given isa AbstractDict || throw(ArgumentError("linear attribute \"$attr\": give the values as Dict(level => value, ...)"))
+        by_name = Dict(string(k) => v for (k, v) in given)
+        for l in keys(by_name)
+            l in levels || throw(ArgumentError("linear attribute \"$attr\": unknown level \"$l\""))
+        end
+        for l in levels
+            v = get(by_name, l, missing)
+            v isa Real || throw(ArgumentError("linear attribute \"$attr\": no numeric value for level \"$l\""))
+            push!(values, v)
+        end
+    end
+    all(isfinite, values) || throw(ArgumentError("linear attribute \"$attr\": all values must be finite"))
+    maximum(values) > minimum(values) || throw(ArgumentError("linear attribute \"$attr\": all values are equal"))
+    return values
+end
+
 function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
-                 choice = :choice, none = nothing, levels = Dict())
+                 choice = :choice, none = nothing, levels = Dict(), linear = String[])
     attrs = String.(string.(collect(attributes)))
     isempty(df) && throw(ArgumentError("expected at least one choice task"))
     allunique(attrs) || throw(ArgumentError("attribute names must be unique"))
@@ -75,6 +142,12 @@ function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
     given = Dict(string(k) => v for (k, v) in levels)
 
     all(a -> a in attrs, keys(given)) || throw(ArgumentError("levels contains an unknown attribute"))
+    linear isa Union{AbstractString, Symbol} && (linear = [linear])
+    linear_spec = linear isa AbstractDict ? Dict{String, Any}(string(k) => v for (k, v) in linear) :
+                  Dict{String, Any}(string(a) => nothing for a in linear)
+    for a in keys(linear_spec)
+        a in attrs || throw(ArgumentError("linear contains an unknown attribute \"$a\""))
+    end
     idcol, taskcol = df[!, string(id)], df[!, string(task)]
     chosen_flags = _binary_column(df, choice)
     any(ismissing, idcol) && throw(ArgumentError("respondent ids must not be missing"))
@@ -83,6 +156,7 @@ function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
     has_none = any(is_none)
 
     level_lists = Vector{Vector{String}}()
+    value_lists = Vector{Vector{Float64}}()
     lookup = Vector{Dict{String, Int}}()
     for a in attrs
         lv = _level_order(df[.!is_none, a], get(given, a, nothing))
@@ -90,6 +164,12 @@ function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
         allunique(lv) || throw(ArgumentError("attribute $a has duplicate levels"))
         any(l -> isempty(strip(l)), lv) && throw(ArgumentError("attribute $a has an empty level"))
         push!(level_lists, lv)
+        if haskey(linear_spec, a)
+            numbers = Dict(string(v) => Float64(v) for v in Iterators.flatten((df[.!is_none, a], get(given, a, ()))) if v isa Real)
+            push!(value_lists, _linear_values(a, lv, numbers, linear_spec[a]))
+        else
+            push!(value_lists, Float64[])
+        end
         push!(lookup, Dict(l => i for (i, l) in enumerate(lv)))
     end
 
@@ -104,7 +184,7 @@ function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
         end
     end
 
-    p = sum(length(l) - 1 for l in level_lists) + has_none
+    p = sum(_n_coefficients.(level_lists, value_lists)) + has_none
     max_alts = maximum(length, groups)
     X = zeros(p, max_alts, length(groups))
     n_alts = zeros(Int, length(groups))
@@ -138,16 +218,19 @@ function CBCData(df::AbstractDataFrame; attributes, id = :resp_id, task = :task,
                 k = length(level_lists[a_idx])
                 v = df[r, a]
                 key = ismissing(v) ? "" : string(v)
+                isempty(strip(key)) && throw(ArgumentError("respondent $rid: missing value for attribute \"$a\""))
                 level = get(lookup[a_idx], key, 0)
                 level == 0 && throw(ArgumentError("respondent $rid: unknown level \"$key\" for attribute \"$a\""))
-                if level == k
+                if !isempty(value_lists[a_idx])
+                    X[col, j, t] = _linear_code(value_lists[a_idx], value_lists[a_idx][level])
+                elseif level == k
                     X[col:(col + k - 2), j, t] .= -1.0
                 else
                     X[col + level - 1, j, t] = 1.0
                 end
-                col += k - 1
+                col += _n_coefficients(level_lists[a_idx], value_lists[a_idx])
             end
         end
     end
-    return CBCData(attrs, level_lists, has_none, ids, X, n_alts, chosen, resp_start, resp_stop)
+    return CBCData(attrs, level_lists, value_lists, has_none, ids, X, n_alts, chosen, resp_start, resp_stop)
 end

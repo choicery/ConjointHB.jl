@@ -2,7 +2,8 @@
 
 Estimate individual part-worths and attribute importances from choice-based conjoint
 (CBC) data in Julia. Fit a hierarchical Bayesian multinomial logit model with or
-without a None alternative, export one row per respondent and simulate product shares.
+without a None alternative. Treat attributes as categorical or linear, export one row
+per respondent and simulate product shares.
 
 The sampler follows the CBC approach used in [Choicery](https://choicery.ai).
 The included air fryer study has 200 simulated respondents, each completing
@@ -134,6 +135,8 @@ One row per alternative shown, in long format:
   If no None alternative was offered, omit both the column and the `none` keyword.
 - Attribute levels can be text or numbers. Use `levels = Dict(...)` to set the order in
   which levels are listed. The last level is the effects-coding reference.
+- Attributes are categorical by default. See [Linear attributes](#linear-attributes) for
+  attributes with a linear effect.
 
 ```julia
 using Pkg
@@ -148,7 +151,52 @@ export_individual(fit, "results/my_study")
 Start Julia with several threads (`julia -t 2`) to run the chains in parallel. The results
 do not depend on the number of threads.
 
+## Linear attributes
+
+By default, every level gets its own utility. List an attribute in `linear` to estimate
+one slope per respondent instead. This suits numeric attributes such as price, when
+utility changes evenly with the value.
+
+```julia
+data = CBCData(airfryer(); attributes = ["Color", "Window", "Capacity", "Power", "Price"],
+               none = :none, levels = ConjointHB.AIRFRYER_LEVELS, linear = ["Price"])
+fit = hb(data)
+```
+
+The model now has 10 parameters per respondent instead of 12. All results still show one
+utility per level. For a linear attribute these utilities lie on a straight line.
+
+| Price | Categorical | Linear |
+|---|---:|---:|
+| EUR 59 | 103.0 | 102.8 |
+| EUR 89 | 37.5 | 34.3 |
+| EUR 119 | -37.9 | -34.3 |
+| EUR 149 | -102.6 | -102.8 |
+
+**Values.** A numeric column is used as it is. In a text column, the number is read from
+names such as `"EUR 59"` or `"3.5 liters"`. The name must contain one clear number with at
+most two decimal places, and the text around it must be the same for all levels. A name
+such as `"1,500 W"` or `"1.500 W"` raises an error because it can mean 1500 or 1.5. Set the
+values by level name in that case. Their order does not matter.
+
+```julia
+data = CBCData(airfryer(); attributes = ["Color", "Window", "Capacity", "Power", "Price"],
+               none = :none, levels = ConjointHB.AIRFRYER_LEVELS,
+               linear = Dict("Power" => Dict("1,500 W" => 1500, "1,800 W" => 1800, "2,100 W" => 2100)))
+```
+
+**Values between the levels.** `shares` also takes a number for a linear attribute, for
+example `"Price" => 99`. Level names still work. A number outside the tested range raises
+an error.
+
+**When to use it.** Estimate the categorical model first and look at the level utilities.
+In the air fryer data, Price is close to a straight line. Capacity is not: 5.0 liters is
+preferred to both 3.5 and 6.0 liters, and a linear effect would hide that.
+
 ## Settings
+
+These are the keywords of `hb`. The choice between categorical and linear belongs to the
+data, so `linear` is a keyword of `CBCData`.
 
 | Keyword | Default | Meaning |
 |---|---:|---|
@@ -157,7 +205,7 @@ do not depend on the number of threads.
 | `chains` | 2 | Independent chains |
 | `thin` | 5 | Store every fifth population draw for diagnostics |
 | `seed` | 42 | Base random seed |
-| `prior_variance` | 4.0 | Effects-coded covariance scale |
+| `prior_variance` | 4.0 | Prior covariance scale of the effects-coded coefficients, prior variance of a linear coefficient and of None |
 | `df_offset` | 5 | Extra inverse-Wishart degrees of freedom |
 | `mean_prior_variance` | 100.0 | Prior covariance multiplier for the population mean |
 | `target_accept` | 0.30 | Target Metropolis acceptance rate during warm-up |
@@ -179,15 +227,17 @@ diagnostics(longer_fit)
 ## Model
 
 For respondent *h* and task *t*, the probability of choosing alternative *j* is
-multinomial logit with utilities `x_tj' beta_h`. Attributes are effects coded; the None
-alternative has its own constant.
+multinomial logit with utilities `x_tj' beta_h`. Categorical attributes are effects coded.
+A linear attribute has one coefficient for `(value - mean) / (range / 2)`, where mean and
+range are taken over the levels. The None alternative has its own constant.
 
 - Lower level: `beta_h ~ N(mu, Sigma)`, sampled with a random-walk Metropolis step whose
   proposal follows `Sigma`. The step size is tuned during burn-in toward an acceptance rate of 30 %.
 - Upper level: Gibbs steps for `mu` (prior `N(0, 100 * Sigma)`) and `Sigma` (inverse Wishart
   with `n_params + 5` degrees of freedom).
-- Prior covariance: each level of a K-level attribute, including the reference, has variance
-  `prior_variance * (K - 1) / K`. The None constant has variance `prior_variance`.
+- Prior covariance: each level of a K-level categorical attribute, including the reference, has
+  variance `prior_variance * (K - 1) / K`. A linear coefficient and the None constant have
+  variance `prior_variance`.
 - Point estimates are posterior means over all post-burn-in iterations of all chains.
 - Convergence: rank-normalized split R-hat and bulk effective sample size
   (Vehtari et al., 2021) for `mu` and `Sigma`.
@@ -196,8 +246,8 @@ See [Methodology](docs/methodology.md) for formulas and `?hb` for Julia help.
 
 ## Scope
 
-Version 0.1 covers categorical attributes with an optional None option. Not included:
-linear attributes, sign constraints, covariates, dual-response None, best-worst CBC and MaxDiff.
+Version 0.2 covers categorical and linear attributes with an optional None option. Not included:
+sign constraints, covariates, dual-response None, best-worst CBC and MaxDiff.
 
 ## Citation
 

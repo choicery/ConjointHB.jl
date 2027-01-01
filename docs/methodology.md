@@ -8,16 +8,32 @@ $$
 P_{htj} = \frac{\exp(x_{htj}^T \beta_h)}{\sum_k \exp(x_{htk}^T \beta_h)}.
 $$
 
-Each attribute contributes $K-1$ coefficients. An ordinary level selects one
-coefficient. The last level contributes their negative sum. A None row sets
-all attribute columns to zero and the None indicator to one.
+Each categorical attribute contributes $K-1$ coefficients. An ordinary level
+selects one coefficient. The last level contributes their negative sum. A None
+row sets all attribute columns to zero and the None indicator to one.
+
+## Linear attributes
+
+A linear attribute contributes one coefficient. Let $w_1,\dots,w_K$ be the
+numeric values of its levels. The design value of level $k$ is
+
+$$
+x_k = \frac{w_k - \bar{w}}{(\max w - \min w)/2}, \quad \bar{w} = \frac{1}{K}\sum_k w_k.
+$$
+
+The mean is taken over the levels, not over the rows of the data. Evenly spaced
+levels run from -1 to 1. The utility of level $k$ is the coefficient times
+$x_k$, so the level utilities sum to zero as in the categorical case.
+Zero-centered diffs and importances use these level utilities. Shares for a
+value between two levels use the same formula with that value in place of $w_k$.
 
 ## Hierarchy and sampler
 
 Let $p$ be the number of coefficients, $d$ the degrees-of-freedom offset,
 $v$ the variance setting and $c$ the mean prior variance multiplier.
-The prior covariance target $P$ is block diagonal. Each attribute block is
-$v(I-\mathbf{1}\mathbf{1}^T/K)$ of dimension $K-1$. None has a scalar block $v$.
+The prior covariance target $P$ is block diagonal. Each categorical attribute
+block is $v(I-\mathbf{1}\mathbf{1}^T/K)$ of dimension $K-1$. A linear coefficient
+and None each have a scalar block $v$.
 For example, four levels and $v=4$ give diagonal 3 and off-diagonal -1.
 The implied reference utility also has variance 3.
 
